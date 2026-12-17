@@ -19,6 +19,11 @@ class BatchPhraseSyncWorker(
     workerParams: WorkerParameters
 ) : CoroutineWorker(appContext, workerParams) {
 
+    companion object {
+        private const val MIN_REFILLABLE_PHRASES = 30
+        private const val MAX_FETCH_RETRIES = 5
+    }
+
     override suspend fun doWork(): Result {
         val database = AppDatabase.getDatabase(applicationContext)
         val dao = database.phraseDao()
@@ -34,9 +39,14 @@ class BatchPhraseSyncWorker(
         if (activeJob != null) {
             val statusResp = client.getBatchStatus(activeJob.batchId)
             if (statusResp != null) {
-                if (statusResp.status == "ended" && !statusResp.resultsUrl.isNullOrEmpty()) {
+                if (statusResp.status == "ended") {
                     // 完了した結果をダウンロードして Room に保存
-                    val phrases = client.fetchAndParseResults(statusResp.resultsUrl)
+                    val phrases = client.fetchAndParseResults(activeJob.batchId)
+                        // 取得に失敗したら取り込み済みにせず、時間をおいてやり直す
+                        ?: return if (runAttemptCount < MAX_FETCH_RETRIES) Result.retry() else {
+                            dao.updateJob(activeJob.copy(status = "FAILED", errorMessage = "results fetch failed"))
+                            Result.success()
+                        }
                     if (phrases.isNotEmpty()) {
                         dao.insertPhrases(synthesizeAudio(phrases, prefs.getString("gcp_tts_api_key", null)))
                     }
@@ -47,9 +57,8 @@ class BatchPhraseSyncWorker(
             }
         }
 
-        // 2. 有効キャッシュ数の確認（30件未満なら新規バッチ投入）
-        val count = dao.getCount()
-        if (count < 30) {
+        // 2. 補充する分類の件数を確認（30件未満で、処理中のバッチがなければ新規投入）
+        if (dao.getActiveJob() == null && dao.getRefillableCount() < MIN_REFILLABLE_PHRASES) {
             val createResp = client.createBabyTalkBatch()
             if (createResp != null) {
                 dao.insertJob(

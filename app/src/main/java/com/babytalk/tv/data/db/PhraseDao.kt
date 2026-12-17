@@ -12,8 +12,9 @@ interface PhraseDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPhrases(phrases: List<CachedPhraseEntity>): List<Long>
 
-    @Query("SELECT COUNT(*) FROM cached_phrases")
-    suspend fun getCount(): Int
+    // Claude が補充する分類だけを数える（聞き取った言葉への返事と終わりの挨拶は、最初から入っている分だけを使う）
+    @Query("SELECT COUNT(*) FROM cached_phrases WHERE category IN ('REACTIVE', 'IDLE_AUTONOMOUS')")
+    suspend fun getRefillableCount(): Int
 
     // Step 1: カテゴリ・トーン・時間帯の完全一致
     @Query("""

@@ -4,8 +4,6 @@ import com.babytalk.tv.BuildConfig
 import com.babytalk.tv.data.db.CachedPhraseEntity
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
@@ -18,7 +16,8 @@ import java.security.MessageDigest
  * - M2対応: 安全フィルタ（文字数・ネガティブ語・重複排除）
  */
 class ClaudeBatchApiClient(
-    private val apiKey: String
+    private val apiKey: String,
+    private val baseUrl: String = BASE_URL
 ) {
     companion object {
         private const val BASE_URL = "https://api.anthropic.com/v1/messages/batches"
@@ -44,7 +43,7 @@ class ClaudeBatchApiClient(
      * 新規 Message Batch リクエストを投入 (POST /v1/messages/batches)
      */
     fun createBabyTalkBatch(timeOfDay: String = "ANY"): BatchCreateResponse? {
-        val url = URL(BASE_URL)
+        val url = URL(baseUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -70,7 +69,9 @@ class ClaudeBatchApiClient(
                 put("custom_id", "baby_talk_${System.currentTimeMillis()}")
                 val params = JSONObject().apply {
                     put("model", modelId)
-                    put("max_tokens", 1024)
+                    // 思考も max_tokens に含まれるので余裕を持たせ、短い文を作るだけなので effort は低くする
+                    put("max_tokens", 8192)
+                    put("output_config", JSONObject().put("effort", "low"))
                     put("system", systemPrompt)
                     val messages = JSONArray().apply {
                         put(JSONObject().apply {
@@ -113,7 +114,7 @@ class ClaudeBatchApiClient(
      * バッチの処理ステータスを確認 (GET /v1/messages/batches/{id})
      */
     fun getBatchStatus(batchId: String): BatchStatusResponse? {
-        val url = URL("$BASE_URL/$batchId")
+        val url = URL("$baseUrl/$batchId")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15000
@@ -143,38 +144,33 @@ class ClaudeBatchApiClient(
     }
 
     /**
-     * 完了したバッチの results_url から JSONL をダウンロードし、安全フィルタを通過したエンティティリストへ変換
+     * 完了したバッチの結果 (GET /v1/messages/batches/{id}/results) を読み、安全フィルタを通過したフレーズを返す。
+     * 取得に失敗したときは null（呼び出し側が次回やり直す）。取得できたが使えるフレーズがないときは空リスト。
+     * 応答にある results_url は使わず、API キーを Anthropic の API 以外へ送らないよう自分で URL を組み立てる。
      */
-    fun fetchAndParseResults(resultsUrl: String): List<CachedPhraseEntity> {
-        val url = URL(resultsUrl)
-        val conn = (url.openConnection() as HttpURLConnection).apply {
+    fun fetchAndParseResults(batchId: String): List<CachedPhraseEntity>? {
+        val conn = (URL("$baseUrl/$batchId/results").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 30000
             readTimeout = 30000
+            setRequestProperty("x-api-key", apiKey)
+            setRequestProperty("anthropic-version", ANTHROPIC_VERSION)
+            setRequestProperty("anthropic-beta", ANTHROPIC_BETA)
         }
 
-        val resultList = mutableListOf<CachedPhraseEntity>()
-
-        try {
+        return try {
             if (conn.responseCode in 200..299) {
-                val reader = BufferedReader(InputStreamReader(conn.inputStream, "UTF-8"))
-                var line: String? = reader.readLine()
-
-                while (line != null) {
-                    if (line.isNotBlank()) {
-                        val parsed = parseJsonlLine(line)
-                        resultList.addAll(parsed)
-                    }
-                    line = reader.readLine()
+                conn.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.filter { it.isNotBlank() }.flatMap { parseJsonlLine(it).asSequence() }.toList()
                 }
+            } else {
+                null
             }
         } catch (e: Exception) {
-            // ignore
+            null
         } finally {
             conn.disconnect()
         }
-
-        return resultList
     }
 
     /**
@@ -189,9 +185,14 @@ class ClaudeBatchApiClient(
 
             val message = result.getJSONObject("message")
             val contentArray = message.getJSONArray("content")
-            if (contentArray.length() == 0) return emptyList()
 
-            var textContent = contentArray.getJSONObject(0).getString("text").trim()
+            // 先頭は思考ブロックのことがあるので、text ブロックだけをつなげる
+            var textContent = (0 until contentArray.length())
+                .map { contentArray.getJSONObject(it) }
+                .filter { it.optString("type", "text") == "text" }
+                .joinToString("") { it.optString("text", "") }
+                .trim()
+            if (textContent.isEmpty()) return emptyList()
 
             // マークダウンコードフェンス (```json ... ```) の除去
             if (textContent.startsWith("```")) {
