@@ -4,3 +4,6 @@ app/build/
 local.properties
 .idea/
 *.iml
+
+# 生成元の規約を確かめていない音声を公開しない（置けばビルドに入る）
+app/src/main/assets/audio/*.mp3

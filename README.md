@@ -1,83 +1,91 @@
-# BabyTalk TV (赤ちゃんと会話するAndroid TVアプリ)
+# BabyTalk TV
 
-赤ちゃんの言語発達やご機嫌な時間をサポートするため、リビングのAndroid TVを活用して赤ちゃんに優しく語りかけ・双方向の会話を行う安心・安全テレビアプリです。
+赤ちゃんの声に、テレビがやさしく返事をする Android TV アプリです。
 
----
+「あー」「まんま」といった声をテレビのマイクで拾い、声の調子や言葉に合わせて、高めの声でゆっくり語りかけます。**画面はほぼ真っ黒**です。映像を見せるのではなく、声のやりとりだけを楽しむために作りました。
 
-## 🌟 主な特徴
+![タイマーを選んでいるときの画面。ふだんは隅の小さな点だけが見える](docs/images/timer.png)
 
-1. **赤ちゃんに見せない完全黒画面 UI (#000000)**:
-   - 画面全体を純黒にし、赤ちゃんの視覚刺激（ブルーライト・注視）を徹底防止。
-   - 画面端に**極小の動作インジケーター（14dp）** のみを表示（待機中はゆっくり呼吸するようにパルス明滅、検知時は淡青、発話中は淡緑）。
-   - 有機ELテレビ（OLED）の焼き付きを防ぐため、**60秒ごとのピクセルシフト（位置微動）** を搭載。
+## できること
+- **声に返事をする**: 「ご機嫌」「呼びかけ」「ぐずり」を声の高さと長さから見分け、合う言葉を返します。
+- **言葉にも気づく**（任意）: Google Cloud のキーを設定すると、「まんま」「わんわん」「ばいばい」などの言葉にも応えます。
+- **静かなときは話しかける**: 声がしなくても、2〜3分おきに短く語りかけます。
+- **自分の声には反応しない**: テレビが話しているあいだと直後の0.5秒は、マイクの音を捨てます。
+- **時間が来たら終わる**: タイマー（5〜120分、既定は10分）が切れると、終わりの挨拶をして画面を消します。
+- **画面で刺激しない**: 真っ黒な画面の隅に、小さな点が1つだけ出ます。有機 EL の焼き付きを避けるため、点の位置は1分ごとに少し動きます。
 
-2. **タイマー設定 ＆ 自動テレビOFF (スタンバイ)**:
-   - 稼働タイマー（デフォルト10分、5/10/15/30/60/120分から選択可能）。
-   - 赤ちゃんに数字を見せないよう、起動時5秒間またはリモコンの十字キー長押し時のみ小さく表示され、5秒後に自動フェードアウト。
-   - タイマー終了時は、優しい終わりの挨拶を発話した後、`AccessibilityService` (GLOBAL_ACTION_LOCK_SCREEN) によりテレビをスタンバイ/HDMI-CEC電源OFFにします。
-   - アプリ終了時は、テレビ本来の通常輝度・通常音量設定に100%自動復帰します。
-
-3. **双方向会話 ＆ 無音時の自律語りかけ**:
-   - **VAD（音声区間検出）＋音響特徴解析**: 250Hz〜1000Hzの帯域で赤ちゃんの喃語・クーイング・泣き声を捉え、トーン（ご機嫌／呼びかけ／ぐずり）に合わせた相槌を自動選択。
-   - **エコー遮断ミュートゲート**: TVスピーカーからの自分の発話音をマイクが拾って自己対話ループに陥るのを防ぐため、発話中および余韻500msはマイク入力を完全遮断。
-   - **無音時自律語りかけ**: 赤ちゃんが声を出さなくても、120〜180秒（2〜3分）のランダム間隔で優しく見守り語りかけを自動発話。
-
-4. **Claude Message Batches API 連携 ＆ Room DB キャッシュ**:
-   - Anthropic公式の非同期バッチ処理（Message Batches API、利用コスト50%オフ）を活用。
-   - Androidの `WorkManager` が1日1回バックグラウンドで会話フレーズをスケジュール取得し、ローカルの `Room Database` に事前蓄積。
-   - 対話時はキャッシュから即座に発話するため、**「0msの超低遅延」** と **「APIコスト半額」** を両立。
-   - ネガティブ語・長文を排除する安全フィルタを搭載。
-
-5. **マザーリーズ音声合成 (TTS)**:
-   - Google Cloud TTS (Neural2 / Journey) をメイン、Android組み込みTTSをオフラインフォールバックとして採用。
-   - 高めのピッチ（+3st）とゆっくりテンポ（0.88倍）で赤ちゃんが最も安心する包み込むような女性声を実現。
-
----
-
-## 🛠 プロジェクト構成
-
-```
-baby-talk-tv/
-├── app/
-│   ├── src/main/java/com/babytalk/tv/
-│   │   ├── MainActivity.kt              # 純黒画面、Compose呼吸インジケーター、タイマーUI
-│   │   ├── BabyTalkApplication.kt       # WorkManager定期同期、通知チャネル設定
-│   │   ├── audio/
-│   │   │   ├── AudioRecordService.kt    # Android 14+ FGS マイクキャプチャ
-│   │   │   ├── VadDetector.kt           # エコー遮断ミュートゲート、適応型ノイズフロアVAD
-│   │   │   └── VoiceTone.kt             # 声トーン定義 (COOING_HAPPY, BABBLING_NEUTRAL, FUSS_WHINE)
-│   │   ├── tts/
-│   │   │   └── TtsManager.kt            # 事前合成オーディオ再生 ＆ 組み込みTTSフォールバック
-│   │   ├── data/
-│   │   │   ├── PhraseRepository.kt      # 段階的フォールバック付きキャッシュリポジトリ
-│   │   │   └── db/                      # Room Database (CachedPhraseEntity, BatchSyncJobEntity)
-│   │   ├── network/
-│   │   │   └── ClaudeBatchApiClient.kt  # Anthropic Message Batches API クライアント ＆ 安全フィルタ
-│   │   ├── worker/
-│   │   │   └── BatchPhraseSyncWorker.kt # 1日1回バッチ同期スケジュールワーカー
-│   │   └── power/
-│   │       ├── TvPowerAccessibilityService.kt # TVスタンバイ/CEC電源OFFアクセシビリティ
-│   │       └── PowerManagerHelper.kt    # 安全消灯フォールバック
-│   └── src/test/java/com/babytalk/tv/   # 単体テスト (VadDetector, Orchestrator, BatchClient)
-└── docs/
-    ├── design/                          # 基本設計書 (architecture, claude-batch, ui-power-spec)
-    └── research/                        # 音声技術調査書 (audio)
+## しくみ
+```text
+マイク → 声の検出 ─┬─ 言葉を認識（Google Cloud STT。キーがあるとき）
+                   └─ 声の調子を判定（端末の中で処理）
+                             ↓
+                   返す言葉を選ぶ（端末に保存した一覧から）
+                             ↓
+                   話す（合成済みの音声。なければ Android の読み上げ）
 ```
 
----
+返す言葉は、会話のたびに AI に聞くのではなく、先に端末へためておきます。そのため、返事を待たせません。はじめから35の言葉が入っています。Anthropic のキーを設定すると、Claude の Message Batches API で新しい言葉を作って増やします。
 
-## 🚀 ビルドと動作確認
+## 使い方
+### 必要なもの
+- Android TV / Google TV（Android 9 以降）と、使えるマイク
+- ビルドする PC に JDK 17 と Android SDK 34
 
-1. **前提条件**:
-   - Android Studio Iguana / Jellyfish 以降
-   - JDK 17
-   - Android SDK 34 (Android TV エミュレータまたは実機、API 28+)
+### ビルドして入れる
+```bash
+git clone https://github.com/makiryk/baby-talk-tv.git
+cd baby-talk-tv
+./gradlew assembleDebug
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+起動してマイクの使用を許可すると、キーなしでも動きます。声は Android の読み上げを使うので、テレビに日本語の音声データが必要です。
 
-2. **ビルド手順**:
-   ```bash
-   ./gradlew assembleDebug
-   ```
+### リモコン
+| 操作 | 動き |
+|---|---|
+| 上・下 | タイマーの時間（または「終了」）を選ぶ |
+| 決定 | 選んだ時間で始める |
+| 戻る | アプリを終わる |
 
-3. **APIキー設定 (オプション)**:
-   - Claude Message Batches APIを利用する場合、アプリ内設定または `SharedPreferences` の `anthropic_api_key` にキーを設定します。
-   - 未設定の場合でも、アプリに内蔵された約50件の定型フレーズ（`preloaded_phrases.json`）により、完全オフラインで会話機能が動作します。
+### 終わったらテレビも消す（任意）
+テレビのユーザー補助の設定で BabyTalk TV を有効にすると、タイマーが切れたときにテレビのスタンバイを試みます。機種によっては効かず、その場合は画面を暗くするだけです。
+
+### API キーを設定する（任意）
+起動直後の画面に出るアドレスを、同じ Wi-Fi のスマホのブラウザで開き、画面の PIN と一緒に入力します。
+
+| キー | 使い道 |
+|---|---|
+| Google Cloud（Speech-to-Text / Text-to-Speech） | 言葉の認識と、Claude が作った言葉の音声合成 |
+| Anthropic | 新しい言葉を作る |
+
+設定画面との通信は暗号化されません（HTTP）。信頼できる家庭内の Wi-Fi でだけ使い、キーは使える API と上限額を絞っておいてください。API の利用料は自分のアカウントにかかります。
+
+## 音声の扱い
+- **キーなし**: マイクの音は端末の中だけで処理し、ファイルに保存しません。アプリが外に送ることもありません。
+- **Google Cloud のキーあり**: 検出した声（1回あたり最長3.5秒）を、言葉の認識のために Google へ送ります。周りの人の声が入ることもあります。
+- **Anthropic のキーあり**: 言葉を作る依頼だけを送ります。マイクの音は送りません。
+
+## 気をつけること
+個人で作ったアプリで、医療機器でも見守り機器でもありません。発達への効果を確かめたものでもありません。使うときは必ず大人がそばにいて、音量を控えめにしてください。
+
+## 開発
+Kotlin と Jetpack Compose for TV で書いています。
+
+| 場所（`app/src/main/java/com/babytalk/tv/`） | 中身 |
+|---|---|
+| `audio/` | マイクの取り込み、声の検出、声の調子の判定 |
+| `orchestrator/` | 会話の状態の切り替えとタイマー |
+| `data/` | 言葉の一覧（Room）と音声のキャッシュ |
+| `tts/` | 音声の再生と読み上げ |
+| `network/` | Claude・Google Cloud との通信、スマホからの設定 |
+| `worker/` | 1日1回の言葉の補充 |
+| `power/` | 終わったときの消灯とスタンバイ |
+
+テスト: `./gradlew testDebugUnitTest`
+
+設計のメモは [docs/design](docs/design)、音声まわりの調査は [docs/research](docs/research) にあります。作り始めたころの案も含むので、今の実装と違うところがあります。
+
+はじめから入っている言葉に好きな音声を付けたいときは、`app/src/main/assets/preloaded_phrases.json` の `audioFileName` と同じ名前の MP3 を `app/src/main/assets/audio/` に置いてビルドします。音声ファイルはこのリポジトリには入っていません。
+
+## ライセンス
+[MIT License](LICENSE)
